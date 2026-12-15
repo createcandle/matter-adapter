@@ -194,26 +194,28 @@ class MatterProperty(Property):
                         
                         # TODO: check if these values should always be scaled from 255 to 100
                         
-                        if isinstance(value,(int,float)):
-                            #percentage = round(value / 2.55)
-                            percentage = int(value)
-                            if self.DEBUG:
-                                print("set_value:  value -> percentage: ", value, percentage)
-                            
-                            #command = clusters.LevelControl.Commands.MoveToLevelWithOnOff(
-                            command = clusters.LevelControl.Commands.MoveToLevel(
-                                        level=percentage,
-                                        transitionTime=self.device.adapter.brightness_transition_time,
-                                        )
-                        elif isinstance(value,bool):
+                        # The property is a percentage (0-100), while Matter uses 0-254.
+                        # Incoming values are divided by 2.54 in divide_incoming_value_by_multiplier, so outgoing values are multiplied by 2.54 here.
+                        # The boolean check has to come first, as in Python a boolean is also an int.
+                        if isinstance(value,bool):
                             if self.DEBUG:
                                 print("\nWARNING: set_value: currentLevel received a boolean instead of a number")
                             if value:
-                                percentage = 100
+                                level = 254
                             else:
-                                percentage = 0
+                                level = 0
                             command = clusters.LevelControl.Commands.MoveToLevelWithOnOff(
-                                        level=percentage,
+                                        level=level,
+                                        transitionTime=self.device.adapter.brightness_transition_time,
+                                        )
+                        elif isinstance(value,(int,float)):
+                            level = min(max(int(round(value * 2.54)), 0), 254)
+                            if self.DEBUG:
+                                print("set_value:  percentage -> level: ", value, level)
+                            
+                            #command = clusters.LevelControl.Commands.MoveToLevelWithOnOff(
+                            command = clusters.LevelControl.Commands.MoveToLevel(
+                                        level=level,
                                         transitionTime=self.device.adapter.brightness_transition_time,
                                         )
                 
@@ -238,10 +240,11 @@ class MatterProperty(Property):
                             hsv = hex_to_hsv(value)
                             print("HSV COLOR OUTPUT FROM HEX: ", value, hsv)
                             
+                            # hex_to_hsv returns hue as 0-360 and saturation as 0-100, while Matter expects both as 0-254
                             command = clusters.ColorControl.Commands.MoveToHueAndSaturation(
-                                    hue=int(hsv[0]),
-                                    saturation=int(hsv[1]),
-                                    TransitionTime=self.device.adapter.brightness_transition_time,
+                                    hue=min(max(int(round(hsv[0] / 360 * 254)), 0), 254),
+                                    saturation=min(max(int(round(hsv[1] / 100 * 254)), 0), 254),
+                                    transitionTime=self.device.adapter.brightness_transition_time,
                                 )
                         
                     
@@ -258,10 +261,11 @@ class MatterProperty(Property):
                             if self.DEBUG:
                                 print("color xy_tuple: ", xy_tuple)
                                 
+                            # hex_to_xy returns x and y between 0 and 1, while Matter expects them multiplied by 65536 (max 65279)
                             command = clusters.ColorControl.Commands.MoveToColor(
-                                        colorX=int(xy_tuple.x),
-                                        colorY=int(xy_tuple.y),
-                                        TransitionTime=self.device.adapter.brightness_transition_time,
+                                        colorX=min(max(int(round(xy_tuple.x * 65536)), 0), 65279),
+                                        colorY=min(max(int(round(xy_tuple.y * 65536)), 0), 65279),
+                                        transitionTime=self.device.adapter.brightness_transition_time,
                                     )
                         
                         elif isinstance(value,int) or str(value).isdigit():
@@ -278,8 +282,8 @@ class MatterProperty(Property):
                                     print("color xy_tuple: ", xy_tuple)
                                 
                                 command = clusters.ColorControl.Commands.MoveToColor(
-                                            colorX=int(xy_tuple.x),
-                                            colorY=int(xy_tuple.y),
+                                            colorX=min(max(int(round(xy_tuple.x * 65536)), 0), 65279),
+                                            colorY=min(max(int(round(xy_tuple.y * 65536)), 0), 65279),
                                             # It's required in TLV. We don't implement transition time yet.
                                             transitionTime=self.device.adapter.brightness_transition_time,
                                         )

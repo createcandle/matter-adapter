@@ -14,6 +14,7 @@ if lib_path not in sys.path:
 import json
 import time
 import requests
+import threading
 from gateway_addon import APIHandler, APIResponse
 
 import traceback
@@ -593,6 +594,7 @@ class MatterAPIHandler(APIHandler):
                     
 
                     elif action == 'save_vendor_id':
+                        state = False
                         if self.DEBUG:
                             print("got request to save_vendor_id")
                     
@@ -619,6 +621,7 @@ class MatterAPIHandler(APIHandler):
                         )
 
                     elif action == 'save_matter_network_interface':
+                        state = False
                         if self.DEBUG:
                             print("got request to save_matter_network_interface")
                     
@@ -859,14 +862,18 @@ class MatterAPIHandler(APIHandler):
                         
                         #self.adapter.persistent_data['nodez'] = {}
                         #self.adapter.get_nodes()
-                        self.adapter.reset_thread()
-                        time.sleep(1)
+                        # Resetting Thread can take a minute (several ot-ctl calls), so do it in the background and answer right away.
+                        state = False
+                        if self.adapter.busy_resetting_thread == False:
+                            self.adapter.busy_resetting_thread = True
+                            threading.Thread(target=self.adapter.reset_thread, daemon=True).start()
+                            state = True
                         #self.adapter.should_save = True
                         
                         return APIResponse(
                           status=200,
                           content_type='application/json',
-                          content=json.dumps({'state':True}),
+                          content=json.dumps({'state':state}),
                         )
 
                     elif action == 'reset_matter':
@@ -986,7 +993,7 @@ class MatterAPIHandler(APIHandler):
                             node_id = str(request.body['node_id'])
 
                             for existing_thing_id in self.adapter.persistent_data['nodez'].keys():
-                                if 'node_id' in self.adapter.persistent_data['nodez'][existing_thing_id] and self.adapter.persistent_data['nodez'][existing_thing_id]['node_id'] == node_id:
+                                if 'node_id' in self.adapter.persistent_data['nodez'][existing_thing_id] and str(self.adapter.persistent_data['nodez'][existing_thing_id]['node_id']) == node_id: # stored node_id is an integer
                                     thing_id = existing_thing_id
                                     if self.DEBUG:
                                         print("API: delete_node: found existing thing_id with the node_id: ", thing_id)

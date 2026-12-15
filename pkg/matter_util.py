@@ -109,7 +109,7 @@ def colorNameToHex(color):
     "firebrick":"#b22222","floral white":"#fffaf0","forest green":"#228b22","fuchsia":"#ff00ff",
     "gainsboro":"#dcdcdc","ghostwhite":"#f8f8ff","gold":"#ffd700","golden rod":"#daa520","gray":"#808080","green":"#008000","green yellow":"#adff2f",
     "honeydew":"#f0fff0","hot pink":"#ff69b4",
-    "indian red ":"#cd5c5c","indigo":"#4b0082","ivory":"#fffff0","khaki":"#f0e68c",
+    "indian red":"#cd5c5c","indigo":"#4b0082","ivory":"#fffff0","khaki":"#f0e68c",
     "lavender":"#e6e6fa","lavender blush":"#fff0f5","lawn green":"#7cfc00","lemon chiffon":"#fffacd","light blue":"#add8e6","light coral":"#f08080","light cyan":"#e0ffff","light goldenrod yellow":"#fafad2",
     "light grey":"#d3d3d3","light green":"#90ee90","light pink":"#ffb6c1","light salmon":"#ffa07a","light sea green":"#20b2aa","light sky blue":"#87cefa","light slate gray":"#778899","light steel blue":"#b0c4de",
     "light yellow":"#ffffe0","lime":"#00ff00","lime green":"#32cd32","linen":"#faf0e6",
@@ -125,8 +125,9 @@ def colorNameToHex(color):
     "wheat":"#f5deb3","white":"#ffffff","white smoke":"#f5f5f5",
     "yellow":"#ffff00","yellow green":"#9acd32"}
 
-    if color.lower() in color: #(typeof colors[color.toLowerCase()] != 'undefined')
-        return colors[color.lower()]
+    color_name = str(color).lower().strip()
+    if color_name in colors:
+        return colors[color_name]
     else:
         print("colorNameToHex: no match. Returning white (#ffffff)")
         return "#ffffff"
@@ -350,10 +351,14 @@ def hsv_to_rgb( h, s, v, a):
     else: return (v, v, v, a)
 
 
+# h, s and v should be between 0 and 1
 def hsv_to_hex(h,s,v=1,a=1):
+    h = min(max(float(h), 0.0), 1.0)
+    s = min(max(float(s), 0.0), 1.0)
+    v = min(max(float(v), 0.0), 1.0)
     rgba = hsv_to_rgb(h,s,v,a)
-    print("hsv_to_hex:  rgba: ", rgba)
-    return rgb_to_hex(rgba[0],rgba[1],rgba[2])
+    # hsv_to_rgb returns values between 0 and 1, while rgb_to_hex expects values between 0 and 255
+    return rgb_to_hex(round(rgba[0] * 255),round(rgba[1] * 255),round(rgba[2] * 255))
 
 
 
@@ -660,9 +665,9 @@ def process_node(node, debug=False):
             # protect privacy by filtering out some attributes
             # GeneralDiagnostics.attributes.
             #attribute_path == 'GeneralDiagnostics.attributes.BootReason' \
-            if attribute_path == 'GeneralDiagnostics.attributes.UpTime'or \
-              attribute_path  == 'GeneralDiagnostics.attributes.RebootCount' or \
-              attribute_path  == 'GeneralDiagnostics.attributes.TotalOperationalHours':
+            if attribute_path == 'GeneralDiagnostics.Attributes.UpTime' or \
+              attribute_path  == 'GeneralDiagnostics.Attributes.RebootCount' or \
+              attribute_path  == 'GeneralDiagnostics.Attributes.TotalOperationalHours':
                 if debug:
                     print("skipping privacy-sensitive GeneralDiagnostics attribute_path: ", attribute_path)
                 continue
@@ -688,14 +693,14 @@ def process_node(node, debug=False):
                 if accepted_commands and attr_name in accepted_commands:
                     humanized_commands_list = {}
                     for command_name in list(accepted_commands[attr_name].keys()):
-                        if self.DEBUG:
+                        if debug:
                             print("checking if command is supported: ", command_name)
                         if 'id' in accepted_commands[attr_name] and accepted_commands[attr_name]['id'] in value:
-                            if self.DEBUG:
+                            if debug:
                                 print("process_node: COMMAND IS ACCEPTED: ", attribute_path, command_name)
                             humanized_commands_list[str(accepted_commands[attr_name]['id'])] = command_name
                         else:
-                            if self.DEBUG:
+                            if debug:
                                 print("process_node: COMMAND IS _NOT_ ACCEPTED: ", attribute_path, command_name)
         except Exception as ex:
             print("matter_util.py: caught ERROR in process_node for-loop: ", ex)
@@ -786,6 +791,28 @@ def run_command(cmd, timeout_seconds=30):
         print("caught error in run_command: "  + str(ex))
         return None
 
+
+
+# Returns a timezone name like 'Europe/Amsterdam'. An abbreviation like 'CEST' (from 'date +%Z') is not understood by ZoneInfo.
+def get_timezone_name():
+    try:
+        if os.path.isfile('/etc/timezone'):
+            with open('/etc/timezone') as f:
+                name = f.read().strip()
+                if name:
+                    return name
+    except Exception as ex:
+        print("get_timezone_name: caught error reading /etc/timezone: ", ex)
+    try:
+        localtime_path = os.path.realpath('/etc/localtime')
+        if 'zoneinfo/' in localtime_path:
+            return localtime_path.split('zoneinfo/',1)[1]
+    except Exception as ex:
+        print("get_timezone_name: caught error reading /etc/localtime: ", ex)
+    name = run_command('timedatectl show -p Timezone --value')
+    if isinstance(name,str) and '/' in name.strip():
+        return name.strip()
+    return 'UTC'
 
 
 def get_env():

@@ -1547,7 +1547,7 @@ class MatterDevice(Device):
                                                 used_property_at_types.append(self.adapter.persistent_data['nodez'][device_id]['attributes'][endpoint_name][attribute_code]['property']['description']['@type'])
                                             else:
                                                 if self.DEBUG:
-                                                    print("WARNING, SKIPPING, property capablity was already used in this device: ", description['@type'])
+                                                    print("WARNING, SKIPPING, property capablity was already used in this device: ", supported_attributes[attribute_code]['@type'])
 
                                         # Theoretically it would be nicer to check if ALL required properies for the dev@type exist. Also, currenty there is a tiny chance that the dev@type is never set
                                         if 'dev@type' in supported_attributes[attribute_code]:
@@ -1654,7 +1654,7 @@ class MatterDevice(Device):
                                         self.adapter.persistent_data['nodez'][device_id]['attributes'][endpoint_name][attribute_code]['property']['description']['minimum'] = node['attributes_list'][endpoint_name][attribute_code]
                                 elif attribute_code.endswith('.MaxLevel') and isinstance(node['attributes_list'][endpoint_name][attribute_code],(int,float)):
                                     if attribute_name in self.adapter.attribute_multipliers:
-                                        self.adapter.persistent_data['nodez'][device_id]['attributes'][endpoint_name][attribute_code]['property']['description']['maximum'] = node['attributes_list'][endpoint_name][attribute_code] / self.cluster_attribute[attribute_name]
+                                        self.adapter.persistent_data['nodez'][device_id]['attributes'][endpoint_name][attribute_code]['property']['description']['maximum'] = node['attributes_list'][endpoint_name][attribute_code] / self.adapter.attribute_multipliers[attribute_name]
                                     elif cluster_name in self.adapter.cluster_multipliers:
                                         self.adapter.persistent_data['nodez'][device_id]['attributes'][endpoint_name][attribute_code]['property']['description']['maximum'] = node['attributes_list'][endpoint_name][attribute_code] / self.adapter.cluster_multipliers[cluster_name]
                                     else:
@@ -1705,7 +1705,8 @@ class MatterDevice(Device):
                                                   'ColorControl.Attributes.CurrentSaturation' in node['attributes_list'][endpoint_name] and \
                                                   isinstance(node['attributes_list'][endpoint_name]['ColorControl.Attributes.CurrentHue'],(int,float)) and \
                                                   isinstance(node['attributes_list'][endpoint_name]['ColorControl.Attributes.CurrentSaturation'],(int,float)):
-                                                    hsv_to_hex_color = hsv_to_hex(node['attributes_list'][endpoint_name]['ColorControl.Attributes.CurrentHue'] , node['attributes_list'][endpoint_name]['ColorControl.Attributes.CurrentSaturation'])
+                                                    # Matter hue and saturation range from 0 to 254, while hsv_to_hex expects values between 0 and 1
+                                                    hsv_to_hex_color = hsv_to_hex(node['attributes_list'][endpoint_name]['ColorControl.Attributes.CurrentHue'] / 254, node['attributes_list'][endpoint_name]['ColorControl.Attributes.CurrentSaturation'] / 254)
                                                     if self.DEBUG:
                                                         print("HSV to HEX color: ", hsv_to_hex_color)
                                                     if is_hex_color(hsv_to_hex_color):
@@ -1739,7 +1740,8 @@ class MatterDevice(Device):
                                                     # color_y_value = node['attributes'][ all_short_attributes['ColorControl.Attributes.CurrentY'] ]['value']
 
                                                     # calculate hex string
-                                                    property_value = xy_to_hex(color_x_value,color_y_value)
+                                                    # Matter x and y range from 0 to 65279 (the real value multiplied by 65536), while xy_to_hex expects values between 0 and 1
+                                                    property_value = xy_to_hex(color_x_value / 65536, color_y_value / 65536)
                                                     if self.DEBUG:
                                                         print("initial color value from xy_to_hex: ", property_value)
                                                     if isinstance(property_value,str) and not property_value.startswith('#') and len(property_value) == 6:
@@ -2497,7 +2499,8 @@ class MatterDevice(Device):
                         elif command_id == 'SetDSTOffset':
                             payload["DSTOffset"] = [{"offset": dst_offset, "validStarting": 0, "validUntil": a_year_later,}]
                         elif command_id == 'SetUTCTime':
-                            payload["SetUTCTime"] = {"UTCTime": microstamp,"granularity": 4,}
+                            payload["UTCTime"] = microstamp
+                            payload["granularity"] = 4
 
                         message = {
                             "message_id": "timesync_command",

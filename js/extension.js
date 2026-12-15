@@ -789,6 +789,12 @@
                                         if(still_starting_el){
                                             still_starting_el.classList.remove('extension-matter-adapter-hidden');
                                         }
+                                        this.view.querySelector('#extension-matter-adapter-import-thread-dataset-hint').classList.add('extension-matter-adapter-hidden');
+                                        // Move the onboarding on to the next step. The new network is created in the background.
+                                        if(this.onboarding_complete == false || this.force_onboarding){
+                                            this.view.querySelector('#extension-matter-adapter-onboarding-step1b-tab').classList.add('extension-matter-adapter-onboarding-step-complete');
+                                            this.show_onboarding_step('set_vendor_id');
+                                        }
                                     }
                                     else{
                                         if(this.debug){
@@ -798,7 +804,7 @@
                                     }
                                 }
                                 setTimeout(() => {
-                                    save_thread_network_code_button_el.classList.remove('extension-matter-adapter-sweep');
+                                    new_thread_network_shortcut_button_el.classList.remove('extension-matter-adapter-sweep');
                                 },4000);
                                 
                             }).catch((err) => {
@@ -806,7 +812,7 @@
                                     console.error("matter-adapter debug: caught error creating new Thread network by calling reset_thread: ", err);
                                 }
                                 this.flash_message("Connection error, please try again");
-                                save_thread_network_code_button_el.classList.remove('extension-matter-adapter-sweep');
+                                new_thread_network_shortcut_button_el.classList.remove('extension-matter-adapter-sweep');
                             });
                         }
 
@@ -816,6 +822,9 @@
                         else{
                             if(confirm("This will replace the existing dataset with a brand new one. You will have to re-pair any currently paired Thread devices. Are you absolutely sure you want to reset Thread?")){
                                 request_new_thread_network();
+                            }
+                            else{
+                                new_thread_network_shortcut_button_el.classList.remove('extension-matter-adapter-sweep');
                             }
                         }
                     });
@@ -2526,11 +2535,12 @@
 
                 if(typeof body.has_thread_dataset == 'boolean' && typeof body.should_create_thread_mesh == 'boolean' && typeof body.found_new_thread_radio == 'boolean' && typeof body.found_thread_radio_again == 'boolean'){
 
+                    this.has_thread_dataset = body.has_thread_dataset;
                     const import_thread_dataset_hint_el = this.view.querySelector('#extension-matter-adapter-import-thread-dataset-hint'); // hint on the main page
                     const has_dataset_hint_el = this.view.querySelector('#extension-matter-adapter-has-dataset-hint'); // hint on the thread tab
                     
                     if(import_thread_dataset_hint_el){
-                        if(typeof body.found_new_thread_radio || body.found_thread_radio_again){
+                        if(body.found_new_thread_radio || body.found_thread_radio_again){
 
                             this.view.querySelector('#extension-matter-adapter-onboarding-step1-tab').classList.add('extension-matter-adapter-onboarding-step-complete');
 
@@ -2554,7 +2564,7 @@
                                         import_thread_dataset_hint_el.classList.add('extension-matter-adapter-hidden');
 
                                     }
-                                    else if(body.hould_create_thread_mesh){
+                                    else if(body.should_create_thread_mesh){
                                         has_dataset_hint_el.textContent = 'Busy creating a brand new Thread network...';
                                         import_thread_dataset_hint_el.classList.add('extension-matter-adapter-hidden');
                                     }
@@ -2799,7 +2809,12 @@
                                 add_radio_button_container_el.classList.add('extension-matter-adapter-hidden');
                             }
 							this.started_thread_radio_wizard = false;
-							this.view.querySelector('#extension-matter-adapter-find-thread-radio-container').classList.add('extension-matter-adapter-hidden');
+							// The backend may detect the new radio by itself before the user clicks "It's plugged in". If the wizard was open, move on to the 'fresh or join' step.
+							const find_radio_container_el = this.view.querySelector('#extension-matter-adapter-find-thread-radio-container');
+							if(!find_radio_container_el.classList.contains('extension-matter-adapter-hidden') && (this.onboarding_complete == false || this.force_onboarding) && body.has_thread_dataset == false && body.should_create_thread_mesh == false){
+								this.show_onboarding_step('enter_thread_network_code');
+							}
+							find_radio_container_el.classList.add('extension-matter-adapter-hidden');
 		                    this.view.querySelector('#extension-matter-adapter-find-thread-radio-step2').classList.add('extension-matter-adapter-hidden');
 						}
 						else if(body.found_thread_radio_again){

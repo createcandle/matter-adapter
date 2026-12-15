@@ -38,6 +38,7 @@ Matter addon for Candle Controller.
 
 import os
 import re
+import shlex
 import sys
 # This helps the addon find python libraries it comes with, which are stored in the "lib" folder. The "package.sh" file will download Python libraries that are mentioned in requirements.txt and place them there.
 lib_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lib')
@@ -222,6 +223,7 @@ class MatterAdapter(Adapter):
         #print(run_command('printenv'))
 
         self.s_print_lock = Lock()
+        self.save_lock = Lock() # used by save_persistent_data
 
         # set up some variables
         self.DEBUG = False
@@ -337,6 +339,7 @@ class MatterAdapter(Adapter):
         self.should_start_otbr = True
         self.should_start_thread_mesh = False
         self.should_create_thread_mesh = False
+        self.busy_resetting_thread = False
         self.otbr_started = False # This is the first stage, done by otbr-agent
 
         self.thread_set_active = False # This is the second stage, managed by ot-ctl. TODO This variable is not really used for anything, and is just confusing now
@@ -516,7 +519,7 @@ class MatterAdapter(Adapter):
         self.matter_devices_with_time_sync = []
         self.time_sync_interval = 3600 # every hour sync the clocks
         self.last_time_sync_time = time.time() #int(str(run_command('date +%s')).strip().rstrip())
-        self.timezone_name = str(run_command('date +%Z')).strip().rstrip()
+        self.timezone_name = get_timezone_name()
 
         self.last_matter_update_check_timestamp = 0
         self.last_matter_update_check_response_timestamp = 0
@@ -696,7 +699,7 @@ class MatterAdapter(Adapter):
                 with open(self.persistence_file_path) as f:
                     self.persistent_data = json.load(f)
                     if self.DEBUG:
-                        self.s_print('self.persistent_data was loaded from file: ', JSON.dumps(self.persistent_data,indent=4))
+                        self.s_print('self.persistent_data was loaded from file: ', json.dumps(self.persistent_data,indent=4))
 
         except Exception as ex:
             if self.DEBUG:
@@ -1616,7 +1619,9 @@ class MatterAdapter(Adapter):
     def import_thread_dataset(self,new_dataset):
         if self.DEBUG:
             print("in import_thread_dataset.  new_dataset: ", new_dataset)
-        if isinstance(new_dataset,str) and len(new_dataset) > 40:
+        if isinstance(new_dataset,str):
+            new_dataset = new_dataset.strip()
+        if isinstance(new_dataset,str) and len(new_dataset) > 40 and re.fullmatch(r'[0-9a-fA-F]+', new_dataset):
             
             print(str(self.run_ot_ctl_command('factoryreset')))
 
@@ -2181,7 +2186,7 @@ class MatterAdapter(Adapter):
                 if self.server_process != None:
                     self.server_process.terminate()
                     time.sleep(1)
-            except exception as ex:
+            except Exception as ex:
                 print("\ncaught ERROR calling server_process.terminate after it immediately crashed: ", ex)
             self.server_process = None
             self.matter_server_running = False
@@ -4769,12 +4774,9 @@ class MatterAdapter(Adapter):
                                             target_device.connected = False
                                             target_device.connected_notify(False)
                                             try:
-                                                for dev in self.devices:
+                                                for dev in list(self.devices.values()):
                                                     if self.DEBUG:
-                                                        print("checking is device is connected ", dev)
-                                                    if 'id' in dev and 'connected' in dev:
-                                                        if self.DEBUG:
-                                                            print("device.connected: ", device.id, device.connected)
+                                                        print("device.connected: ", dev.id, dev.connected)
                                             except Exception as ex:
                                                 if self.DEBUG:
                                                     print("caught error checking which devices are connected: ", ex)
@@ -4834,7 +4836,7 @@ class MatterAdapter(Adapter):
                     self.s_print("CLOCK: time to sync time")
                 self.last_time_sync_time = now_stamp
 
-                self.timezone_name = str(run_command('date +%Z')).strip().rstrip()
+                self.timezone_name = get_timezone_name()
                 #self.timezone_offset = str(run_command('date +%z')).strip().rstrip()
                 #self.timestamp = int(str(run_command('date +%s')).strip().rstrip())
 
@@ -4935,6 +4937,8 @@ class MatterAdapter(Adapter):
             #else:
 
             #brctl_check = str(run_command('sudo brctl show'))
+            # Lists the interfaces that are already part of the bridge
+            brctl_check = str(run_command('ip link show master virbr'))
             """
             bridge name	bridge id		STP enabled	interfaces
             virbr		8000.e45f01b72b30	no		uap0
@@ -4943,7 +4947,7 @@ class MatterAdapter(Adapter):
             if not 'virdummy0' in bridge_check:
                 run_command("nmcli con add type dummy ifname virdummy0 con-name 'CandleDummy0';nmcli con add type dummy ifname virdummy0 master CandleBridge connection.autoconnect yes;")
             if not 'virdummy1' in bridge_check:
-                run_command("nmcli con add type dummy ifname virdummy1 con-name 'CandleDummy1';nmcli con add type dummy ifname virdummy0 master CandleBridge connection.autoconnect yes;")
+                run_command("nmcli con add type dummy ifname virdummy1 con-name 'CandleDummy1';nmcli con add type dummy ifname virdummy1 master CandleBridge connection.autoconnect yes;")
 
             add_to_bridge_command = ''
             add_to_bridge_command_tail = ''
@@ -5838,7 +5842,8 @@ routeTable.linkEstablished = routerInfo.mLinkEstablished;
                         self.s_print("\ndivide_incoming_value_by_multiplier: ERROR, currentLevel value was more than 255: ", value)
                     value = 254
                 
-                value = int(value / 2.54)
+                if value != None:
+                    value = int(round(value / 2.54))
                 if self.DEBUG:
                     self.s_print("divide_incoming_value_by_multiplier: massaged percentage value: ", value)
 
@@ -6525,18 +6530,27 @@ routeTable.linkEstablished = routerInfo.mLinkEstablished;
 
     # Reset Thread
     def reset_thread(self):
-        if self.thread_running:
-            self.run_ot_ctl_command('thread stop')
-            self.run_ot_ctl_command('ifconfig down')
-        self.run_ot_ctl_command('factoryreset')
-        
-        self.really_stop_otbr()
-        self.thread_dataset_loaded = False
-        
-        self.persistent_data['thread_dataset'] = ''
-        os.system('rm -rf ' + str(self.data_thread_dir_path) + '/*')
-        self.find_thread_radio()
-        self.should_create_thread_mesh = True
+        self.busy_resetting_thread = True
+        try:
+            if self.DEBUG:
+                self.s_print("in reset_thread")
+            # ot-ctl can block until its timeout if otbr-agent is still starting, or not running, so keep the timeouts short
+            if self.otbr_agent_process != None and self.otbr_agent_process.poll() == None:
+                if self.thread_running:
+                    self.run_ot_ctl_command('thread stop', 10)
+                    self.run_ot_ctl_command('ifconfig down', 10)
+                self.run_ot_ctl_command('factoryreset', 10)
+            
+            self.really_stop_otbr()
+            self.thread_dataset_loaded = False
+            
+            self.persistent_data['thread_dataset'] = ''
+            os.system('rm -rf ' + str(self.data_thread_dir_path) + '/*')
+            self.find_thread_radio()
+            self.should_create_thread_mesh = True
+        except Exception as ex:
+            self.s_print("caught error in reset_thread: " + str(ex))
+        self.busy_resetting_thread = False
 
         
 
@@ -6740,11 +6754,24 @@ routeTable.linkEstablished = routerInfo.mLinkEstablished;
                 if self.DEBUG:
                     self.s_print("could not find thing to remove")
 
+            # The thing_id is based on a hash, so the Matter node_id has to be looked up before the data is deleted
+            node_id = None
             if 'nodez' in self.persistent_data and device_id in self.persistent_data['nodez']:
+                node_id = self.persistent_data['nodez'][device_id].get('node_id')
                 del self.persistent_data['nodez'][device_id]
                 self.should_save = True
 
-            self.remove_node(device_id.replace('matter-',''))
+            if node_id == None:
+                for lookup_node_id, lookup_unique_id in self.node_thing_id_lookup.items():
+                    if 'matter-' + str(lookup_unique_id) == device_id:
+                        node_id = lookup_node_id
+                        break
+
+            if node_id != None and str(node_id).isdigit():
+                self.remove_node(node_id)
+            else:
+                if self.DEBUG:
+                    self.s_print("remove_thing: could not find the Matter node_id for thing: ", device_id)
 
         except Exception as ex:
             if self.DEBUG:
@@ -6775,9 +6802,15 @@ routeTable.linkEstablished = routerInfo.mLinkEstablished;
                 if self.DEBUG:
                     self.s_print("Persistence file existed. Will try to save to it.")
 
-            out_file = open(str(self.persistence_file_path), "w")
-            json.dump(self.persistent_data, out_file, indent = 4)
-            out_file.close()
+            # Write to a temporary file first and then swap it in, so a crash halfway can't leave an empty or corrupt file.
+            # The lock stops two threads from saving at the same time.
+            with self.save_lock:
+                temp_file_path = str(self.persistence_file_path) + '.tmp'
+                with open(temp_file_path, "w") as out_file:
+                    json.dump(self.persistent_data, out_file, indent = 4)
+                    out_file.flush()
+                    os.fsync(out_file.fileno())
+                os.replace(temp_file_path, str(self.persistence_file_path))
             if self.DEBUG:
                 self.s_print("persistent data saved to: " + str(self.persistence_file_path))
             return True
@@ -6794,7 +6827,7 @@ routeTable.linkEstablished = routerInfo.mLinkEstablished;
         if self.DEBUG:
             self.s_print("in remove_node. node_id: " + str(node_id))
 
-        if self.matter_client_connected and self.matter_running == False:
+        if not self.matter_client_connected or not self.ws:
             if self.DEBUG:
                 self.s_print("remove_node: ERROR, client is not connected") 
             return False
@@ -6852,8 +6885,9 @@ routeTable.linkEstablished = routerInfo.mLinkEstablished;
             command = str(self.chip_tool_path) + ' ' + str(cmd) # export LD_LIBRARY_PATH=' + str(self.addon_thread_dir_path) + ' ' +
             if self.DEBUG:
                 self.s_print("run_chip_tool_command: \n" + str(command))
-            #op = subprocess.run('sudo ' + str(self.ot_ctl_path) + ' ' + str(cmd) + ' --storage-directory ' + str(self.data_thread_dir_path), timeout=timeout_seconds, env=my_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=True, universal_newlines=True)
-            op = subprocess.run(command, timeout=timeout_seconds, env=my_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=True, universal_newlines=True)
+            # Run without a shell, so that characters like ; | & $ in cmd (which can come from the UI) cannot start other commands
+            command_list = [str(self.chip_tool_path)] + shlex.split(str(cmd))
+            op = subprocess.run(command_list, timeout=timeout_seconds, env=my_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=False, universal_newlines=True)
 
             if op.returncode == 0:
                 return str(op.stdout).rstrip()
@@ -6879,15 +6913,14 @@ routeTable.linkEstablished = routerInfo.mLinkEstablished;
             my_env["TMPDIR"] = '{}'.format(self.data_thread_dir_path)
             #my_env["TMPDIR"] = '{}'.format(data_path)
 
-            command = 'sudo ' + str(self.ot_ctl_path) + ' ' + str(cmd)
+            # Run without a shell, so that characters like ; | & $ in cmd (which can come from the UI) cannot start other commands as root
+            command_list = ['sudo', str(self.ot_ctl_path)] + shlex.split(str(cmd))
             if ('dataset' in cmd or cmd == 'factoryreset') and cmd != 'dataset': # and not 'dataset set active' in cmd:
-                #command = command + ' --storage-directory ' + str(data_path)
-                command = command + ' --storage-directory ' + str(self.data_thread_dir_path)
+                command_list += ['--storage-directory', str(self.data_thread_dir_path)]
 
             if self.DEBUG:
-                self.s_print("run_ot_ctl_command: \n" + str(command))
-            #op = subprocess.run('sudo ' + str(self.ot_ctl_path) + ' ' + str(cmd) + ' --storage-directory ' + str(self.data_thread_dir_path), timeout=timeout_seconds, env=my_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=True, universal_newlines=True)
-            op = subprocess.run(command, timeout=timeout_seconds, env=my_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=True, universal_newlines=True)
+                self.s_print("run_ot_ctl_command: \n" + str(' '.join(command_list)))
+            op = subprocess.run(command_list, timeout=timeout_seconds, env=my_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, shell=False, universal_newlines=True)
 
             if op.returncode == 0:
                 return str(op.stdout).rstrip()

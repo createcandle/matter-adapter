@@ -149,6 +149,10 @@ _LOGGER = logging.getLogger(__name__)
 DEFAULT_VENDOR_ID = 0xFFF1
 DEFAULT_FABRIC_ID = 1
 DEFAULT_PORT = 5580
+
+# Used with pgrep/pkill -f. The brackets stop the pattern from matching the command line of pgrep/pkill itself.
+MATTER_SERVER_PROCESS_PATTERN = 'matter-adapter/node_modules/matter-server/dist/esm/MatterServer.j[s]'
+OTBR_AGENT_PROCESS_PATTERN = 'matter-adapter/thread/otbr-agen[t]'
 DEFAULT_URL = f"http://127.0.0.1:{DEFAULT_PORT}/ws"
 #DEFAULT_STORAGE_PATH = '/home/pi/.webthings/data/matter-adapter/hasdata' #os.path.join(Path.home(), ".matter_server")
 DEFAULT_STORAGE_PATH = os.path.join(Path.home(), ".webthings","data","matter-adapter","hasdata")
@@ -194,6 +198,12 @@ class MatterAdapter(Adapter):
             print("\n\nMatter adapter: ERROR, a matter_server instance seemed to already be running!\nUsing pkill to stop it..\n\n")
             os.system('sudo pkill -f matter_server')
             time.sleep(5)
+
+        # The Node version of the Matter server, and OTBR, could also still be running if the addon previously crashed
+        if self.stop_processes(MATTER_SERVER_PROCESS_PATTERN):
+            print("Matter adapter: stopped a Matter server that was still running from a previous run")
+        if self.stop_processes(OTBR_AGENT_PROCESS_PATTERN):
+            print("Matter adapter: stopped an otbr-agent that was still running from a previous run")
 
 
         matter_http_server_pid = str(run_command(r"sudo lsof -i :5580 | grep ':5580 (ESTABLISHED)' | awk -F' ' '{print $2}'"))
@@ -349,6 +359,13 @@ class MatterAdapter(Adapter):
         self.otbr_agent_process = None
         self.otbr_stdout_messages = []
         self.thread_channel = 26
+        self.otbr_last_output_lines = [] # the last lines otbr-agent printed (stdout and stderr), for debugging
+        self.otbr_last_error_lines = [] # the last lines that look like warnings or errors
+        # Thread USB sticks come with RCP firmware that talks at either 460800 or 115200 baud. Try both, and remember the one that works.
+        self.thread_radio_baudrates = [460800, 115200]
+        self.thread_radio_baudrate = 460800
+        self.thread_radio_baudrate_index = 0
+        self.thread_radio_baudrate_confirmed = False
         self.thread_dataset = ''
         self.thread_dataset_loaded = False
         self.thread_state_info = ''
@@ -806,6 +823,12 @@ class MatterAdapter(Adapter):
 
         if 'thread_radio_serial_port' not in self.persistent_data:
             self.persistent_data['thread_radio_serial_port'] = None
+
+        # The baud rate that worked last time is tried first
+        if 'thread_radio_baudrate' in self.persistent_data and self.persistent_data['thread_radio_baudrate'] in self.thread_radio_baudrates:
+            self.thread_radio_baudrates.remove(self.persistent_data['thread_radio_baudrate'])
+            self.thread_radio_baudrates.insert(0, self.persistent_data['thread_radio_baudrate'])
+        self.thread_radio_baudrate = self.thread_radio_baudrates[0]
 
         if 'matter_network_interface' not in self.persistent_data:
             self.persistent_data['matter_network_interface'] = None
@@ -1683,15 +1706,21 @@ class MatterAdapter(Adapter):
             if self.otbr_agent_process == None:
                 #thread_radio_url = "spinel+hdlc+uart:///dev/ttyUSB0?uart-baudrate=460800"
 
-                thread_radio_url = "spinel+hdlc+uart:///dev/ttyUSB0?uart-baudrate=460800"
+                self.thread_radio_baudrate = self.thread_radio_baudrates[self.thread_radio_baudrate_index % len(self.thread_radio_baudrates)]
+                self.thread_radio_baudrate_confirmed = False
+                baudrate_string = "?uart-baudrate=" + str(self.thread_radio_baudrate)
+                if self.DEBUG:
+                    self.s_print("start_otbr: trying Thread radio baud rate: ", self.thread_radio_baudrate)
+
+                thread_radio_url = "spinel+hdlc+uart:///dev/ttyUSB0" + baudrate_string
                 if 'thread_radio_serial_port' in self.persistent_data and isinstance(self.persistent_data['thread_radio_serial_port'],str) and len(str(self.persistent_data['thread_radio_serial_port'])) > 3:
-                    thread_radio_url = "spinel+hdlc+uart:///dev/serial/by-id/" + str(self.persistent_data['thread_radio_serial_port']) + "?uart-baudrate=460800"
+                    thread_radio_url = "spinel+hdlc+uart:///dev/serial/by-id/" + str(self.persistent_data['thread_radio_serial_port']) + baudrate_string
 
                     real_tty_path = str(run_command('ls -la /dev/serial/by-id/' + str(self.persistent_data['thread_radio_serial_port']))).strip().rstrip()
                     if ' -> ../../' in real_tty_path:
                         real_tty_path = real_tty_path.split(' -> ../../')[1]
                         if real_tty_path and str(real_tty_path).startswith('tty') and len(str(real_tty_path)) < 10:
-                            thread_radio_url = "spinel+hdlc+uart:///dev/" + str(real_tty_path) + "?uart-baudrate=460800"
+                            thread_radio_url = "spinel+hdlc+uart:///dev/" + str(real_tty_path) + baudrate_string
 
 
                     # &uart-init-deassert
@@ -1725,10 +1754,14 @@ class MatterAdapter(Adapter):
                 if not os.path.isfile(str(self.otbr_agent_path)):
                     if self.DEBUG:
                         self.s_print("\nERORR, self.otbr_agent_path file did not exist: ", self.otbr_agent_path)
+                    self.thread_error = 'The Thread border router software (otbr-agent) is missing'
+                    self.otbr_starting_timestamp = None
                     return
                 if not os.path.isdir(str(self.data_thread_dir_path)):
                     if self.DEBUG:
                         self.s_print("\nERORR, self.data_thread_dir_path dir did not exist: ", self.data_thread_dir_path)
+                    self.thread_error = 'The Thread data directory is missing'
+                    self.otbr_starting_timestamp = None
                     return
 
                 #os.system('sudo sysctl "net.ipv6.conf.all.disable_ipv6=0 net.ipv4.conf.all.forwarding=1 net.ipv6.conf.all.forwarding=1"')
@@ -1792,7 +1825,9 @@ class MatterAdapter(Adapter):
                     self.s_print("\n\nOTBR agent_command_array: ", str(agent_command_array), "\n\n")
                     self.s_print("\n\nTHREAD AGENT COMMAND:\n\n" + str( " ".join(agent_command_array) ) + "\n\n")
 
-                self.otbr_agent_process = subprocess.Popen(agent_command_array, stderr=subprocess.DEVNULL, shell=False, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+                self.otbr_last_output_lines = []
+                otbr_process_start_time = time.time()
+                self.otbr_agent_process = subprocess.Popen(agent_command_array, stderr=subprocess.STDOUT, shell=False, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
                 #os.set_blocking(self.otbr_agent_process.stdout.fileno(), False)
                 #os.set_blocking(self.otbr_agent_process.stderr.fileno(), False)
                 #self.tcpdump = subprocess.Popen(["sudo","tcpdump","-i","any","'udp port 5353 and (host 224.0.0.251 or host ff02::fb)'","-n"], stderr=subprocess.DEVNULL, shell=False, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
@@ -1836,6 +1871,7 @@ class MatterAdapter(Adapter):
                                         # note to self: do not put a print statement here
                                         if len(decoded_message) > 1:
                                             self.otbr_stdout_messages.append(decoded_message)
+                                            self.remember_otbr_output_line(decoded_message)
                                         elif decoded_message == '':
                                             print("number of lines read from otbr_agent_process stdout: ", i)
                                             break
@@ -1853,8 +1889,11 @@ class MatterAdapter(Adapter):
                         #self.stdout_thread = threading.Thread(target=read_otbr_stdout)
                         #self.stdout_thread.daemon = True
                         #self.stdout_thread.start()
+
+                    self.handle_otbr_exit(otbr_process_start_time)
                 else:
                     self.s_print("error, self.otbr_agent_process subprocess was not created? ", self.otbr_agent_process)
+                    self.otbr_starting_timestamp = None
 
 
             else:
@@ -1893,6 +1932,75 @@ class MatterAdapter(Adapter):
                 self.s_print("caught error in really_start_otbr: " + str(ex))
 
 
+    def remember_otbr_output_line(self, line):
+        self.otbr_last_output_lines.append(line)
+        if len(self.otbr_last_output_lines) > 50:
+            self.otbr_last_output_lines.pop(0)
+        lower_line = line.lower()
+        if '[crit]' in lower_line or '[warn]' in lower_line or 'error' in lower_line or 'fail' in lower_line or 'exit' in lower_line or '[C]' in line or '[W]' in line:
+            self.otbr_last_error_lines.append(line)
+            if len(self.otbr_last_error_lines) > 10:
+                self.otbr_last_error_lines.pop(0)
+
+
+    # Called by start_otbr once otbr-agent is no longer running
+    def handle_otbr_exit(self, otbr_process_start_time):
+        try:
+            process = self.otbr_agent_process
+
+            # really_stop_otbr sets otbr_agent_process to None when it stops OTBR on purpose
+            stopped_on_purpose = process == None or self.otbr_stopping_timestamp > time.time() - 10 or self.running == False
+            if stopped_on_purpose:
+                if self.DEBUG:
+                    self.s_print("handle_otbr_exit: otbr-agent was stopped on purpose")
+                return
+
+            if process != None:
+                # Read whatever it printed just before it exited. Non-blocking, in case a child process still holds the pipe open.
+                try:
+                    os.set_blocking(process.stdout.fileno(), False)
+                    remaining_output = process.stdout.read()
+                    if remaining_output:
+                        for line in remaining_output.decode(errors='replace').splitlines():
+                            line = line.strip()
+                            if len(line) > 1:
+                                self.remember_otbr_output_line(line)
+                except Exception as ex:
+                    if self.DEBUG:
+                        self.s_print("handle_otbr_exit: could not read remaining otbr-agent output: ", ex)
+
+            exit_code = process.poll()
+            ran_seconds = int(time.time() - otbr_process_start_time)
+            if self.DEBUG:
+                self.s_print("\nERROR, otbr-agent exited by itself after " + str(ran_seconds) + " seconds with exit code " + str(exit_code))
+                self.s_print("Last otbr-agent output:\n" + "\n".join(self.otbr_last_output_lines[-20:]))
+
+            if self.thread_radio_baudrate_confirmed == False:
+                # It never heard from the radio. Try the next baud rate next time, without the usual 30 second wait.
+                self.thread_radio_baudrate_index += 1
+                next_baudrate = self.thread_radio_baudrates[self.thread_radio_baudrate_index % len(self.thread_radio_baudrates)]
+                if self.thread_radio_baudrate_index % len(self.thread_radio_baudrates) != 0:
+                    self.last_time_otbr_restarted = 0
+                self.thread_error = 'The Thread radio did not respond at ' + str(self.thread_radio_baudrate) + ' baud. Trying again at ' + str(next_baudrate) + ' baud.'
+            else:
+                self.thread_error = 'The Thread border router stopped unexpectedly. Restarting it.'
+
+            # Clean up, so that otbr_loop will start it again
+            self.otbr_agent_process = None
+            self.otbr_started = False
+            self.thread_set_active = False
+            self.thread_running = False
+            self.thread_dataset_loaded = False
+            self.otbr_starting_timestamp = None
+            self.should_start_otbr = True
+
+        except Exception as ex:
+            self.s_print("caught error in handle_otbr_exit: " + str(ex))
+            self.otbr_agent_process = None
+            self.otbr_starting_timestamp = None
+            self.should_start_otbr = True
+
+
     def parse_otbr_messages(self):
         if self.DEBUG:
             print("\n", self.thread_radio_is_alive_count, "\n <-thread_radio_is_alive_count")
@@ -1925,6 +2033,15 @@ class MatterAdapter(Adapter):
             if 'Received spinel frame' in otbr_message:
                 self.thread_radio_is_alive_count += 1
                 self.last_thread_radio_is_alive_timestamp = int(time.time())
+                if self.thread_radio_baudrate_confirmed == False:
+                    self.thread_radio_baudrate_confirmed = True
+                    if self.DEBUG:
+                        self.s_print("parse_otbr_messages: the Thread radio responds at baud rate: ", self.thread_radio_baudrate)
+                    if self.thread_error.startswith('The Thread radio did not respond at'):
+                        self.thread_error = ''
+                    if 'thread_radio_baudrate' not in self.persistent_data or self.persistent_data['thread_radio_baudrate'] != self.thread_radio_baudrate:
+                        self.persistent_data['thread_radio_baudrate'] = self.thread_radio_baudrate
+                        self.should_save = True
                 if self.DEBUG and self.thread_radio_is_alive_count < 100:
                     self.s_print("parse_otbr_messages: self.thread_radio_is_alive_count is now: ", self.thread_radio_is_alive_count)
 
@@ -2701,7 +2818,7 @@ class MatterAdapter(Adapter):
 
 
     def update_thread_state_info(self):
-        self.thread_state_info = str(self.run_ot_ctl_command('state'))
+        self.thread_state_info = str(self.run_ot_ctl_command('state', 5))
         self.thread_state_info = self.thread_state_info.replace('Done','')
         self.thread_state_info = self.thread_state_info.rstrip()
         self.thread_state_info = self.thread_state_info.strip()
@@ -2775,6 +2892,7 @@ class MatterAdapter(Adapter):
                                                 
                                                 dataset_loaded = True
                                                 self.thread_dataset_loaded = True
+                                                self.should_create_thread_mesh = False
                                             
                                             else:
                                                 if self.DEBUG:
@@ -2817,6 +2935,21 @@ class MatterAdapter(Adapter):
 
 
 
+    # Stops all processes whose command line matches the pattern, also if they run as root. Returns True if there were any.
+    def stop_processes(self, pattern, max_seconds=5):
+        if not run_command("pgrep -f '" + pattern + "'"):
+            return False
+        os.system("sudo pkill -TERM -f '" + pattern + "'")
+        stop_waiting_at = time.time() + max_seconds
+        while time.time() < stop_waiting_at:
+            time.sleep(0.2)
+            if not run_command("pgrep -f '" + pattern + "'"):
+                return True
+        os.system("sudo pkill -KILL -f '" + pattern + "'")
+        time.sleep(0.2)
+        return True
+
+
     def really_stop_otbr(self):
         if self.DEBUG:
             self.s_print("in really_stop_otbr")
@@ -2844,23 +2977,13 @@ class MatterAdapter(Adapter):
 
 
         if self.otbr_agent_process != None and self.otbr_agent_process.poll() == None:
-            self.run_ot_ctl_command('thread stop')
-            self.run_ot_ctl_command('ifconfig down')
+            self.run_ot_ctl_command('thread stop', 10)
+            self.run_ot_ctl_command('ifconfig down', 10)
             #run_command('sudo ifconfig wpan0 down')
             if self.DEBUG:
                 self.s_print("really_stop_otbr: called ot-ctl thread stop and ot-ctl ifconfig down")
-            if self.otbr_agent_process and self.otbr_agent_process != None:
-                self.otbr_agent_process.terminate()
-                time.sleep(0.3)
-                if self.otbr_agent_process and self.otbr_agent_process.poll() == None:
-                    if self.DEBUG:
-                        self.s_print("warning, otbr_agent_process is still alive after .terminate() Doing .kill()")
-                    self.otbr_agent_process.kill()
-                    time.sleep(0.2)
-                    if self.otbr_agent_process and self.otbr_agent_process.poll() == None:
-                        if self.DEBUG:
-                            self.s_print("\nERROR, otbr_agent_process is still alive after .kill(). Calling pkill..")
-                        os.system('sudo pkill -f otbr-agent')
+            # otbr_agent_process is the sudo process. Sudo does not pass on signals from its own process group, and killing sudo would leave otbr-agent running.
+            self.stop_processes(OTBR_AGENT_PROCESS_PATTERN)
         self.otbr_agent_process = None
         #self.thread_radio_is_alive_count = 0
         self.thread_set_active = False
@@ -6535,8 +6658,10 @@ routeTable.linkEstablished = routerInfo.mLinkEstablished;
             if self.DEBUG:
                 self.s_print("in reset_thread")
             # ot-ctl can block until its timeout if otbr-agent is still starting, or not running, so keep the timeouts short
+            thread_was_running = self.thread_running
+            self.thread_running = False
             if self.otbr_agent_process != None and self.otbr_agent_process.poll() == None:
-                if self.thread_running:
+                if thread_was_running:
                     self.run_ot_ctl_command('thread stop', 10)
                     self.run_ot_ctl_command('ifconfig down', 10)
                 self.run_ot_ctl_command('factoryreset', 10)
@@ -6686,7 +6811,11 @@ routeTable.linkEstablished = routerInfo.mLinkEstablished;
             if self.DEBUG:
                 self.s_print("doing .terminate() of matter_server")
             self.server_process.terminate()
-            time.sleep(.5)
+            # Give it a few seconds to save its data
+            try:
+                self.server_process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
         if self.server_process and self.server_process.poll() == None:
             if self.DEBUG:
                 self.s_print("unload: resorting to .kill() of matter_server")

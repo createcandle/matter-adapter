@@ -2190,3 +2190,40 @@ body:not(.developer) .extension-matter-adapter-show-if-developer{
 		padding:4rem;
 	}
 }
+
+
+/* Non-blocking confirm dialog (replaces the browser's confirm()) */
+#extension-matter-adapter-confirm-overlay{
+	position:fixed;
+	top:0;
+	left:0;
+	width:100%;
+	height:100%;
+	z-index:1000;
+	background-color:rgba(0,0,0,.6);
+	display:flex;
+	align-items:center;
+	justify-content:center;
+}
+#extension-matter-adapter-confirm-dialog{
+	background-color:#3a4450;
+	color:white;
+	border-radius:1rem;
+	padding:2rem;
+	max-width:40rem;
+	width:90%;
+	box-shadow:0 1rem 3rem rgba(0,0,0,.5);
+}
+#extension-matter-adapter-confirm-dialog p{
+	font-size:1.2rem;
+	line-height:160%;
+	margin:0 0 2rem 0;
+}
+#extension-matter-adapter-confirm-buttons{
+	display:flex;
+	justify-content:space-between;
+	gap:1rem;
+}
+#extension-matter-adapter-confirm-button{
+	background-color:#b33;
+}

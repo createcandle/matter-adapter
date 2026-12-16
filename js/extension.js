@@ -504,6 +504,7 @@
                 const show_find_radio_button_el = this.view.querySelector('#extension-matter-adapter-onboarding-show-find-radio-button');
                 if(show_find_radio_button_el){
                     show_find_radio_button_el.addEventListener('click', () => {
+                        this.thread_network_choice_made = false;
                         this.show_onboarding_step('find_radio');
                         const find_radio_el = this.view.querySelector('#extension-matter-adapter-find-thread-radio-container');
                         if(find_radio_el){
@@ -752,6 +753,7 @@
                 const join_thread_network_shortcut_button_el = this.view.querySelector('#extension-matter-adapter-join-existing-network-button');
                 if(join_thread_network_shortcut_button_el){
                     join_thread_network_shortcut_button_el.addEventListener('click', () => {
+                        this.thread_network_choice_made = true;
                         //this.view.querySelector('#extension-matter-adapter-tab-button-thread').click();
                         show_enter_thread_network_code_button_el.classList.add('extension-matter-adapter-hidden');
                         const input_container_el = this.view.querySelector('#extension-matter-adapter-onboarding-enter-thread-network-code-container');
@@ -769,6 +771,7 @@
                 const new_thread_network_shortcut_button_el = this.view.querySelector('#extension-matter-adapter-new-thread-network-button');
                 if(new_thread_network_shortcut_button_el){
                     new_thread_network_shortcut_button_el.addEventListener('click', () => {
+                        this.thread_network_choice_made = true;
                         new_thread_network_shortcut_button_el.classList.add('extension-matter-adapter-sweep');
                         
                         const request_new_thread_network = () => {
@@ -816,17 +819,7 @@
                             });
                         }
 
-                        if(this.has_thread_dataset == false){
-                            request_new_thread_network();
-                        }
-                        else{
-                            if(confirm("This will replace the existing dataset with a brand new one. You will have to re-pair any currently paired Thread devices. Are you absolutely sure you want to reset Thread?")){
-                                request_new_thread_network();
-                            }
-                            else{
-                                new_thread_network_shortcut_button_el.classList.remove('extension-matter-adapter-sweep');
-                            }
-                        }
+                        request_new_thread_network();
                     });
                 }
 
@@ -1765,7 +1758,7 @@
 				//});
 
                 this.view.querySelector('#extension-matter-adapter-reset-thread-button').addEventListener('click', () => {
-					if(confirm("Are you sure you want to completely reset Thread? You will have to pair all Thread devices again!")){
+					this.html_confirm("Are you sure you want to completely reset Thread? You will have to pair all Thread devices again!", "Reset Thread", () => {
 			            window.API.postJson(
 							`/extensions/${this.id}/api/ajax`,
 							{'action':'reset_thread'}
@@ -1787,11 +1780,11 @@
                             this.flash_message("Communication error");
 							console.error("matter adapter: caught error calling reset_matter: ", err);
 						});
-					}
+					});
 				});
 
                 this.view.querySelector('#extension-matter-adapter-reset-matter-button').addEventListener('click', () => {
-					if(confirm("Are you sure you want to completely reset Matter? This will reboot the controller, and you will have to pair all Matter devices again!")){
+					this.html_confirm("Are you sure you want to completely reset Matter? This will reboot the controller, and you will have to pair all Matter devices again!", "Reset Matter", () => {
 			            window.API.postJson(
 							`/extensions/${this.id}/api/ajax`,
 							{'action':'reset_matter'}
@@ -1812,11 +1805,11 @@
                             this.flash_message("Communication error");
 							console.error("matter-adapter: caught error calling reset_matter: ", err);
 						});
-					}
+					});
 				});
 				
 				this.view.querySelector('#extension-matter-adapter-reset-customizations-button').addEventListener('click', () => {
-					if(confirm("Are you sure you want to forget all device customizations?")){
+					this.html_confirm("Are you sure you want to forget all device customizations?", "Forget customizations", () => {
 			            window.API.postJson(
 							`/extensions/${this.id}/api/ajax`,
 							{'action':'reset_customizations'}
@@ -1831,7 +1824,7 @@
                             this.flash_message("Communication error");
 							console.error("matter-adapter: caught error calling reset_customizations: ", err);
 						});
-					}
+					});
 				});
 				
             
@@ -1896,6 +1889,7 @@
                         console.log("matter debug: clicked on add a Thread radio button");
                     }
 					this.started_thread_radio_wizard = true;
+					this.thread_network_choice_made = false;
 					this.view.querySelector('#extension-matter-adapter-find-thread-radio-button').classList.add('extension-matter-adapter-hidden');
 					this.view.querySelector('#extension-matter-adapter-find-thread-radio-container').classList.remove('extension-matter-adapter-hidden');
                     this.view.querySelector('#extension-matter-adapter-find-thread-radio-step1').classList.remove('extension-matter-adapter-hidden');
@@ -1942,9 +1936,12 @@
                             this.view.querySelector('#extension-matter-adapter-onboarding-step1b-tab').classList.remove('extension-matter-adapter-faded');
                             if(this.onboarding_complete == false || this.force_onboarding){
                                 setTimeout(() => {
-                                    
-                                    this.view.querySelector('#extension-matter-adapter-import-thread-dataset-hint').classList.remove('extension-matter-adapter-hidden');
-                                    this.view.querySelector('#extension-matter-adapter-find-thread-radio-container').classList.add('extension-matter-adapter-hidden');
+                                    // Only move on to the 'fresh or join' step if the user is still at the find-radio step. The main poll may already have moved the wizard on, and the user may already have chosen.
+                                    const find_radio_container_el = this.view.querySelector('#extension-matter-adapter-find-thread-radio-container');
+                                    if(this.thread_network_choice_made != true && !find_radio_container_el.classList.contains('extension-matter-adapter-hidden')){
+                                        this.view.querySelector('#extension-matter-adapter-import-thread-dataset-hint').classList.remove('extension-matter-adapter-hidden');
+                                    }
+                                    find_radio_container_el.classList.add('extension-matter-adapter-hidden');
                                     this.view.querySelector('#extension-matter-adapter-find-thread-radio-success').classList.add('extension-matter-adapter-hidden');
                                 },3000);
                             }
@@ -2761,6 +2758,18 @@
                 if(typeof body.matter_client_connected == 'boolean'){
                     starting_info['Matter client connected'] = body.matter_client_connected;
                 }
+
+                if(typeof body.thread_radio_baudrate == 'number' && typeof body.thread_radio_baudrate_confirmed == 'boolean'){
+                    starting_info['Thread radio baud rate'] = body.thread_radio_baudrate + (body.thread_radio_baudrate_confirmed ? '' : ' (not confirmed yet)');
+                }
+                if(typeof body.otbr_last_error_lines != 'undefined' && Array.isArray(body.otbr_last_error_lines) && body.otbr_last_error_lines.length){
+                    // otbr-agent output, so escape it before it ends up in innerHTML
+                    const last_otbr_error = String(body.otbr_last_error_lines[body.otbr_last_error_lines.length - 1]).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+                    starting_info['Thread agent last error'] = last_otbr_error;
+                    if(this.debug){
+                        console.warn("matter debug: last otbr-agent error lines: ", body.otbr_last_error_lines);
+                    }
+                }
                 
                 if(typeof body.matter_server_running == 'boolean'){
                     starting_info['Matter server ready'] = body.matter_server_running;
@@ -2811,7 +2820,7 @@
 							this.started_thread_radio_wizard = false;
 							// The backend may detect the new radio by itself before the user clicks "It's plugged in". If the wizard was open, move on to the 'fresh or join' step.
 							const find_radio_container_el = this.view.querySelector('#extension-matter-adapter-find-thread-radio-container');
-							if(!find_radio_container_el.classList.contains('extension-matter-adapter-hidden') && (this.onboarding_complete == false || this.force_onboarding) && body.has_thread_dataset == false && body.should_create_thread_mesh == false){
+							if(this.thread_network_choice_made != true && !find_radio_container_el.classList.contains('extension-matter-adapter-hidden') && (this.onboarding_complete == false || this.force_onboarding) && body.has_thread_dataset == false && body.should_create_thread_mesh == false){
 								this.show_onboarding_step('enter_thread_network_code');
 							}
 							find_radio_container_el.classList.add('extension-matter-adapter-hidden');
@@ -5606,6 +5615,53 @@
     	    qrcode.makeCode(long_url);
         }
 		
+		
+		
+		// Non-blocking replacement for confirm(). Calls on_confirm only if the user clicks the confirm button.
+		html_confirm(message, confirm_label, on_confirm){
+			const old_el = document.getElementById('extension-matter-adapter-confirm-overlay');
+			if(old_el){
+				old_el.remove();
+			}
+			const overlay_el = document.createElement('div');
+			overlay_el.setAttribute('id','extension-matter-adapter-confirm-overlay');
+			const dialog_el = document.createElement('div');
+			dialog_el.setAttribute('id','extension-matter-adapter-confirm-dialog');
+			dialog_el.setAttribute('role','dialog');
+			const message_el = document.createElement('p');
+			message_el.textContent = message;
+			dialog_el.appendChild(message_el);
+			const buttons_el = document.createElement('div');
+			buttons_el.setAttribute('id','extension-matter-adapter-confirm-buttons');
+			const cancel_button_el = document.createElement('button');
+			cancel_button_el.classList.add('text-button');
+			cancel_button_el.textContent = 'Cancel';
+			const confirm_button_el = document.createElement('button');
+			confirm_button_el.classList.add('text-button');
+			confirm_button_el.setAttribute('id','extension-matter-adapter-confirm-button');
+			confirm_button_el.textContent = (typeof confirm_label == 'string' && confirm_label.length) ? confirm_label : 'OK';
+			buttons_el.appendChild(cancel_button_el);
+			buttons_el.appendChild(confirm_button_el);
+			dialog_el.appendChild(buttons_el);
+			overlay_el.appendChild(dialog_el);
+			const close_dialog = () => {
+				overlay_el.remove();
+			}
+			cancel_button_el.addEventListener('click', close_dialog);
+			overlay_el.addEventListener('click', (event) => {
+				if(event.target == overlay_el){
+					close_dialog();
+				}
+			});
+			confirm_button_el.addEventListener('click', () => {
+				close_dialog();
+				if(typeof on_confirm == 'function'){
+					on_confirm();
+				}
+			});
+			document.body.appendChild(overlay_el);
+			cancel_button_el.focus();
+		}
 		
 		
 		flash_message(message){

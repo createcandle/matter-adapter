@@ -165,7 +165,7 @@ class MatterAPIHandler(APIHandler):
                         last_update_check_seconds_ago = int(time.time()) - self.adapter.last_matter_update_check_timestamp
                         last_update_check_response_seconds_ago = int(time.time()) - self.adapter.last_matter_update_check_response_timestamp
 
-                        if self.adapter.thread_running == True and self.adapter.busy_pairing == False:
+                        if self.adapter.thread_running == True and self.adapter.busy_pairing == False and self.adapter.busy_resetting_thread == False:
                             if self.DEBUG:
                                 print("api_handler: get_main_poll: calling update_thread_state_info")
                             self.adapter.update_thread_state_info()
@@ -211,6 +211,9 @@ class MatterAPIHandler(APIHandler):
                                       'missing_vendor_id': self.adapter.missing_vendor_id,
                                       'thread_radio_serial_port': self.adapter.persistent_data['thread_radio_serial_port'],
                                       'thread_error': self.adapter.thread_error,
+                                      'thread_radio_baudrate': self.adapter.thread_radio_baudrate,
+                                      'thread_radio_baudrate_confirmed': self.adapter.thread_radio_baudrate_confirmed,
+                                      'otbr_last_error_lines': self.adapter.otbr_last_error_lines,
                                       'thread_channel': self.adapter.thread_channel,
                                       'should_start_otbr':self.adapter.should_start_otbr,
                                       'otbr_started': self.adapter.otbr_started,

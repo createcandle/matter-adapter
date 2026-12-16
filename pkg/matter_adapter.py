@@ -820,6 +820,8 @@ class MatterAdapter(Adapter):
             self.persistent_data['last_certificates_download_time'] = 0
         elif self.persistent_data['last_certificates_download_time'] > time.time() - self.time_between_certificate_downloads:
             self.certificates_updated = True
+        if self.matter_server_type != 'Python':
+            self.certificates_updated = True # the Node version of the Matter server downloads its own certificates
 
         if 'thread_radio_serial_port' not in self.persistent_data:
             self.persistent_data['thread_radio_serial_port'] = None
@@ -3875,11 +3877,22 @@ class MatterAdapter(Adapter):
         if self.DEBUG:
             self.s_print("in download_certs")
 
+        # Only the Python version of the Matter server uses these files. The Node version downloads and stores its own certificates.
+        if self.matter_server_type != 'Python':
+            if self.DEBUG:
+                self.s_print("download_certs: not needed for Matter server type: ", self.matter_server_type)
+            self.certificates_updated = True
+            return True
+
         if self.time_between_certificate_downloads == 0:
             if self.DEBUG:
                 self.s_print("download_certs: time_between_certificate_downloads is zero. Aborting update attempt")
             self.certificates_updated = True
             return True
+
+        # If a download is already running, wait for that one instead of starting a second one
+        while self.running and self.busy_updating_certificates:
+            time.sleep(1)
 
         if time.time() - self.time_between_certificate_downloads > self.persistent_data['last_certificates_download_time']:
             if self.DEBUG:
@@ -3898,27 +3911,17 @@ class MatterAdapter(Adapter):
                     self.s_print("\nFAILED TO DOWNLOAD CERTIFICATES\n")
 
             self.busy_updating_certificates = False
-            if download_certs_output != None:
+            # Only remember the download time if it really succeeded. run_command returns None on a timeout, and the error output if the script failed.
+            if 'CERTIFICATES UPDATED' in str(download_certs_output):
                 self.certificates_updated = True
                 self.persistent_data['last_certificates_download_time'] = int(time.time())
                 self.should_save = True
-
-                #if len(str(download_certs_output)) > 5:
-                if os.path.isdir(self.credentials_dir_path) and len(os.listdir(self.credentials_dir_path)) > 10:
-                    self.certificates_updated = True
-                    self.persistent_data['last_certificates_download_time'] = int(time.time())
-                    self.should_save = True
-                    #return True
-                else:
-                    if self.DEBUG:
-                        self.s_print("Error, certificates didn't seem to download (output was None)")
-                    self.send_pairing_prompt("failed to download certificates")
-                    #return False
                 return True
 
             else:
                 if self.DEBUG:
-                    self.s_print("Error, certificates didn't seem to download (download_certs_output was None)")
+                    self.s_print("Error, certificates didn't seem to download: ", download_certs_output)
+                self.send_pairing_prompt("failed to download certificates")
                 return False
         else:
             self.certificates_updated = True

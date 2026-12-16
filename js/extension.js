@@ -300,22 +300,7 @@
 				}
 				
                 title_el.addEventListener('click', () => {
-					if(this.view.classList.contains('extension-matter-adapter-title-easter-egg')){
-                        this.force_onboarding = false;
-						this.view.classList.remove('extension-matter-adapter-title-easter-egg');
-                        this.view.classList.remove('extension-matter-adapter-busy-onboarding');
-                        if(document.body.classList.contains('developer')){
-                            this.show_onboarding_step('done');
-                        }
-					}
-                    else{
-						this.view.classList.add('extension-matter-adapter-title-easter-egg');
-                        if(document.body.classList.contains('developer')){
-                            this.force_onboarding = true;
-                            this.view.classList.add('extension-matter-adapter-busy-onboarding');
-                            this.show_onboarding_step('start');
-                        }
-					}
+					this.view.classList.toggle('extension-matter-adapter-title-easter-egg');
                 });
 				
 				
